@@ -164,7 +164,7 @@ def test_alert_text_has_all_blocks_and_test_marks(tmp_path):
     for part in ("🧪 тест", "📏 Что сейчас", "Биткоин −6.0 % за 15 минут", "📍 Откуда", "От 100", "📊 Что было после похожих — случаев 182 (2021–2026)",
                  "Через 15 мин:", "Через 1 ч:", "Через 4 ч:", "в плохой обычный день — на 4.9 %", "🪙 Монеты",
                  "💡 Если открыты лонги — по истории чаще выгоднее",
-                 "Решение за тобой", "🎯 Итог: чаще НЕ возвращается к 100 за сутки — так было в 6–9 случаях из 10 (по годам)",
+                 "Решение за тобой", "🎯 Итог: чаще частичный отскок — через 4 ч выше, чем сейчас, в 6 из 10, но до 100 за сутки не возвращается (6–9 из 10 по годам)",
                  "Через 15 мин: вниз — 3, отскок частично — 7, вернулось полностью — 0 (из 10)",
                  "В 2026 похожих пока 18 — мало для отдельной проверки, считаю по всем годам",
                  "Итог ещё не проверен вперёд"):
@@ -193,7 +193,8 @@ def test_rise_alert_has_no_coin_multipliers(tmp_path):
     p.btc.put(t, 106.0)
     p.settings["night"] = True
     txt = [a for a in p.on_minute(t) if a.kind == "send"][0].text
-    assert "📈 🟢 РЫНОК ЛЕТИТ ВВЕРХ" in txt and "🪙 Монеты" not in txt and "в 8–10 случаях из 10" in txt
+    assert "📈 🟢 РЫНОК ЛЕТИТ ВВЕРХ" in txt and "🪙 Монеты" not in txt
+    assert "🎯 Итог: чаще частичный откат — через 4 ч ниже, чем сейчас, в 5 из 10, но до 100 за сутки не опускается (8–10 из 10 по годам)" in txt
 
 
 def test_pause_sends_one_line_without_itog_and_speed_stays_silent(tmp_path):
@@ -440,7 +441,17 @@ class _NewsNet:
     def __init__(self, fh=None, tv=None, fh_err=None, tv_err=None):
         self.fh, self.tv, self.fh_err, self.tv_err, self.calls = fh or [], tv or [], fh_err, tv_err, []
 
+    ru = {}                            # перевод: заголовок → русский; нет — переводчик молчит (ответ 500)
+
     async def get(self, url, params=None, headers=None):
+        if "mymemory" in url:
+            self.calls.append(("ru", params["q"]))
+            t = self.ru.get(params["q"])
+            if t == "QUOTA":                   # дневной запас переводчика кончился — он отвечает 200 с предупреждением
+                return json.dumps({"responseStatus": 429, "quotaFinished": True,
+                                   "responseData": {"translatedText": "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS"}}).encode(), None
+            return (None, "ответ 500") if t is None else \
+                (json.dumps({"responseStatus": 200, "responseData": {"translatedText": t}, "quotaFinished": False}).encode(), None)
         self.calls.append(("finnhub", headers))
         return (None, self.fh_err) if self.fh_err else (json.dumps(self.fh).encode(), None)
 
@@ -466,7 +477,7 @@ def test_recon_finnhub_enough_no_tavily_and_no_keys_in_text():
     assert txt.splitlines()[0] == HEAD and len(txt.splitlines()) == 4
     assert "Bitcoin old news" not in txt                              # старше 3 ч до тревоги — нет
     assert "(после начала)" not in txt.splitlines()[1] and "(до тревоги)" in txt
-    assert [c[0] for c in net.calls] == ["finnhub"]                    # свежих ≥ 2 — Tavily не тратим
+    assert [c[0] for c in net.calls if c[0] != "ru"] == ["finnhub"]    # свежих ≥ 2 — Tavily не тратим
     assert "SECRET" not in txt and net.calls[0][1] == {"X-Finnhub-Token": "fh-SECRET-1"}
 
 
@@ -490,7 +501,7 @@ def test_recon_refusal_switches_to_tavily_and_silences_finnhub_for_a_day():
     net.calls.clear()
     clock["now"] = _NOW + 3600
     asyncio.run(r.block(_TA + 60, "BTC", 1))
-    assert [c[0] for c in net.calls] == ["tavily"]                     # Finnhub молчит сутки после отказа
+    assert [c[0] for c in net.calls if c[0] != "ru"] == ["tavily"]     # Finnhub молчит сутки после отказа
 
 
 def test_recon_words_when_nothing_and_without_keys():
@@ -566,3 +577,40 @@ def test_sample_button_shows_real_recon(tmp_path):
     assert "• 15:02 Cointelegraph — WLFI crash" in txt and R.WAIT_LINE not in txt
     d2 = Dialog(St(), None, engine(tmp_path), now=lambda: (T0 + 31 * DAY + 10) * 60)
     assert "🔎 Разведка: не подключена" in asyncio.run(d2.on_update({"message": {"chat": {"id": 5}, "text": SAMPLE}}, "5"))[0][0]
+
+
+def test_recon_headlines_in_russian_and_english_if_translator_fails():
+    from news_watch.panic.recon import Recon
+    net = _NewsNet(fh=[_fh(5, "Bitcoin slides below $60,000 as liquidations mount", "CoinDesk"),
+                       _fh(20, "Crypto market sell-off deepens", "Cointelegraph")])
+    net.ru = {"Bitcoin slides below $60,000 as liquidations mount": "Биткоин опустился ниже $60 000 на фоне ликвидаций"}
+    txt = asyncio.run(Recon(net, env=_KEYS, now=lambda: _NOW).block(_TA, "BTC", 1))
+    when = time.strftime("%H:%M", time.gmtime((_NOW // 60 - 5) * 60 + 3 * 3600))
+    assert f"• {when} CoinDesk — Биткоин опустился ниже $60 000 на фоне ликвидаций (" in txt
+    assert "Cointelegraph — Crypto market sell-off deepens (" in txt          # переводчик не ответил — английский, тревога не ждёт
+    assert [c[1] for c in net.calls if c[0] == "ru"] == ["Crypto market sell-off deepens", "Bitcoin slides below $60,000 as liquidations mount"]
+
+
+def test_itog_main_explains_bounce_and_mirrors_for_rise():
+    from news_watch.panic.words import itog_main
+    y_not = {2021: (30, 46), 2022: (34, 46), 2024: (28, 31), 2025: (19, 23)}         # чаще НЕ возвращается, 6–9 из 10
+    y_yes = {2021: (5, 40), 2022: (8, 40)}                                          # чаще возвращается
+    assert itog_main(y_not, 0.63, 182, 1, "96 400") == \
+        "🎯 Итог: чаще частичный отскок — через 4 ч выше, чем сейчас, в 6 из 10, но до 96 400 за сутки не возвращается (6–9 из 10 по годам)"
+    assert itog_main(y_not, 0.38, 182, 1, "96 400") == \
+        "🎯 Итог: чаще продолжает падать — через 4 ч выше, чем сейчас, лишь в 4 из 10; до 96 400 за сутки не возвращается (6–9 из 10 по годам)"
+    assert itog_main(y_not, 0.30, 182, -1, "90 000") == \
+        "🎯 Итог: чаще частичный откат — через 4 ч ниже, чем сейчас, в 7 из 10, но до 90 000 за сутки не опускается (6–9 из 10 по годам)"
+    assert itog_main(y_not, 0.80, 182, -1, "90 000").startswith("🎯 Итог: чаще продолжает расти — через 4 ч ниже, чем сейчас, лишь в 2 из 10;")
+    assert "до 96 400 за сутки возвращается (8 из 10 по годам)" in itog_main(y_yes, 0.6, 80, 1, "96 400")
+    assert itog_main(y_not, 0.6, 10, 1, "1").startswith("🎯 Итог: случаев мало")
+
+
+def test_recon_translator_quota_keeps_english_and_rests_a_day():
+    from news_watch.panic.recon import Recon
+    net = _NewsNet(fh=[_fh(5, "Bitcoin slides", "CoinDesk"), _fh(20, "Crypto market sell-off deepens", "Cointelegraph")])
+    net.ru = {"Crypto market sell-off deepens": "QUOTA", "Bitcoin slides": "Биткоин падает"}
+    txt = asyncio.run(Recon(net, env=_KEYS, now=lambda: _NOW).block(_TA, "BTC", 1))
+    assert "Cointelegraph — Crypto market sell-off deepens (" in txt and "WARNING" not in txt
+    assert "CoinDesk — Bitcoin slides (" in txt                          # после «запас кончился» — сутки не переводим
+    assert [c[1] for c in net.calls if c[0] == "ru"] == ["Crypto market sell-off deepens"]

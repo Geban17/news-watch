@@ -14,7 +14,7 @@ from . import screens as S
 from .db import Journal
 from .move import Case, LineWatch, SpeedWatch, usual
 from .series import Series, load_file, save_file
-from .words import itog, itog_side, price
+from .words import itog, itog_main, itog_side, price
 
 
 @dataclass
@@ -179,11 +179,9 @@ class Panic:
                 coins = (k, len(mv), sum(mv) / len(mv))
         years = {y: n for y, n in hist["by_year"].items() if y in N.YEARS}
         st = self.stats(key, hist)
-        txt_not = f"НЕ возвращается к {price(c.ref)} за сутки"
-        txt_yes = f"возвращается к {price(c.ref)} за сутки"
         return dict(lead=c, other=ep.get("other"), now_price=now_p, stats=st, n_hist=self.n_hist(key, hist),
                     freq=(min(years.values()), max(years.values())), bad=N.BAD[(c.line, c.side)], fresh=S.fresh_line(hist["by_year"].get(2026, 0) + self.journal.live_years(key, "not_back", 1440).get(2026, (0, 0))[1]),
-                    coins=coins, speed5=sp, other_move=om, itog=itog(self.years_main(key, c.line, c.side), txt_not, txt_yes),
+                    coins=coins, speed5=sp, other_move=om, itog=itog_main(self.years_main(key, c.line, c.side), st[240]["up"], st[240]["n"], c.side, price(c.ref)),
                     said=itog_side(self.years_main(key, c.line, c.side)), up=st[240]["up"], steps=ep.get("steps", []),
                     end=ep.get("end"), test=self.test, recon=ep.get("recon"))
 

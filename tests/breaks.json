@@ -306,5 +306,33 @@
   "new": "    lines += [\"\"]",
   "expect": 3,
   "why": "🎯 / 💡 / «Решение» пропали из шапки тревоги"
+ },
+ {
+  "file": "news_watch/panic/words.py",
+  "old": "    if x >= 5:\n        what = \"частичный отскок\"",
+  "new": "    if x >= 6:\n        what = \"частичный отскок\"",
+  "expect": 1,
+  "why": "порог «отскок / продолжает» сдвинут"
+ },
+ {
+  "file": "news_watch/panic/words.py",
+  "old": "    x = tens(up if fall else 1 - up)",
+  "new": "    x = tens(up)",
+  "expect": 1,
+  "why": "для взлёта отскок считается не в ту сторону"
+ },
+ {
+  "file": "news_watch/panic/recon.py",
+  "old": "            title = await self.ru(title)\n",
+  "new": "",
+  "expect": 2,
+  "why": "заголовки разведки без перевода"
+ },
+ {
+  "file": "news_watch/panic/recon.py",
+  "old": "            return title\n        return txt",
+  "new": "            return txt\n        return txt",
+  "expect": 1,
+  "why": "переводчик сказал «нет» — пустая строка вместо английского"
  }
 ]

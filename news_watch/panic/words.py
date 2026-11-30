@@ -32,6 +32,45 @@ def itog(years: dict, what_not: str, what_yes: str) -> str:
     return f"🎯 Итог: чаще {what_yes} — так было {tail} (по годам)"
 
 
+def _back_range(years: dict) -> tuple[str, int, int] | None:
+    """По годам: ("not", lo, hi) — чаще НЕ возвращается, ("yes", lo, hi) — чаще возвращается, ("equal", 5, 5); None — случаев мало."""
+    total = sum(n for _, n in years.values())
+    if total < N.SHOW_MIN_CASES:
+        return None
+    good = [(k / n) for k, n in years.values() if n >= N.SHOW_MIN_CASES] or [sum(k for k, _ in years.values()) / total]
+    mean = sum(good) / len(good)
+    if 0.45 <= mean <= 0.55:
+        return "equal", 5, 5
+    if mean > 0.55:
+        return "not", math.floor(10 * min(good)), math.floor(10 * max(good))
+    back = [1 - g for g in good]
+    return "yes", math.floor(10 * min(back)), math.floor(10 * max(back))
+
+
+def itog_main(years: dict, up: float, n_up: int, side: int, ref: str) -> str:
+    """🎯 хода (Олег 30.11 15:51): сразу и что через 4 ч, и вернётся ли к началу за сутки — чтобы не спорить с 💡.
+    side +1 — падение (отскок = выше, чем сейчас), −1 — взлёт (откат = ниже, чем сейчас). ref — цена начала словами."""
+    rng = _back_range(years)
+    if rng is None or n_up < N.SHOW_MIN_CASES:
+        return f"🎯 Итог: случаев мало ({sum(n for _, n in years.values())}) — прогноз не даю"
+    kind, lo, hi = rng
+    tail = f"{lo} из 10" if lo == hi else f"{lo}–{hi} из 10"
+    fall = side > 0
+    if kind == "equal":
+        back = f"вернётся ли к {ref} за сутки — примерно 50 на 50 (по годам)"
+    elif kind == "not":
+        back = f"до {ref} за сутки {'не возвращается' if fall else 'не опускается'} ({tail} по годам)"
+    else:
+        back = f"до {ref} за сутки {'возвращается' if fall else 'опускается'} ({tail} по годам)"
+    x = tens(up if fall else 1 - up)                  # «отскок» — против хода: после падения выше, после взлёта ниже
+    where = "выше" if fall else "ниже"
+    if x >= 5:
+        what = "частичный отскок" if fall else "частичный откат"
+        return f"🎯 Итог: чаще {what} — через 4 ч {where}, чем сейчас, в {x} из 10, но {back}"
+    what = "продолжает падать" if fall else "продолжает расти"
+    return f"🎯 Итог: чаще {what} — через 4 ч {where}, чем сейчас, лишь в {x} из 10; {back}"
+
+
 def itog_side(years: dict) -> str:
     """Что сказала строка «🎯»: not_back / back / equal / none — для отчёта «был прав в X из Y»."""
     total = sum(n for _, n in years.values())

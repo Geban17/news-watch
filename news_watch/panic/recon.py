@@ -5,11 +5,14 @@
 Наружу — только общий вопрос про биткоин / рынок, ничего о наших позициях. Ключи — из окружения службы
 (FINNHUB_API_KEY, TAVILY_API_KEY); нет ключа — источник пропущен. Отказ по частоте (403 / 418 / 429) — источник молчит сутки.
 Связь заголовка с движением не проверяется — бот только показывает, что пишут, и раньше ли тревоги это появилось.
+Заголовки — машинным переводом на русский (MyMemory, бесплатно без ключа ~5000 знаков в сутки; Олег 30.11 15:51): не перевелось —
+остаётся английский, тревога не ждёт.
 """
 from __future__ import annotations
 
 import asyncio
 import email.utils
+import html
 import json
 import os
 import re
@@ -28,6 +31,7 @@ KEYWORDS = re.compile(r"bitcoin|btc|crypto market|crypto|sell-?off|liquidat|cras
 
 FINNHUB = "https://finnhub.io/api/v1/news"
 TAVILY = "https://api.tavily.com/search"
+MYMEMORY = "https://api.mymemory.translated.net/get"
 
 
 def _cut(s: str) -> str:
@@ -79,7 +83,7 @@ class Recon:
     def __init__(self, net, env=None, now=time.time):
         env = os.environ if env is None else env
         self.net, self.now = net, now
-        self.keys = {"finnhub": env.get("FINNHUB_API_KEY") or "", "tavily": env.get("TAVILY_API_KEY") or ""}
+        self.keys = {"finnhub": env.get("FINNHUB_API_KEY") or "", "tavily": env.get("TAVILY_API_KEY") or "", "mymemory": "без ключа"}
         self.off_until: dict[str, float] = {}
 
     def _live(self, src: str) -> bool:
@@ -102,6 +106,23 @@ class Recon:
         self._refused("tavily", err)
         return (parse_tavily(raw), None) if raw is not None else (None, f"Tavily — {err}")
 
+    async def ru(self, title: str) -> str:
+        """Перевод заголовка на русский; любой сбой / исчерпан дневной запас — исходный английский."""
+        if not self._live("mymemory"):
+            return title
+        raw, err = await self.net.get(MYMEMORY, {"q": title, "langpair": "en|ru"})
+        self._refused("mymemory", err)
+        try:
+            d = json.loads(raw) if raw is not None else {}
+            txt = html.unescape(str(d["responseData"]["translatedText"] or "")).strip()
+        except (ValueError, KeyError, TypeError):
+            return title
+        if d.get("quotaFinished") or str(d.get("responseStatus")) != "200" or not txt or "MYMEMORY WARNING" in txt.upper():
+            if d.get("quotaFinished"):
+                self.off_until["mymemory"] = self.now() + OFF_S
+            return title
+        return txt
+
     async def block(self, t_alert: int, line: str, side: int) -> str:
         """Готовый блок для тревоги. Никогда не бросает: сбой — строкой словами."""
         try:
@@ -112,7 +133,7 @@ class Recon:
             return f"🔎 Разведка: сбой ({type(e).__name__})"
 
     async def _block(self, t_alert: int, line: str, side: int) -> str:
-        if not any(self.keys.values()):
+        if not (self.keys["finnhub"] or self.keys["tavily"]):
             return "🔎 Разведка: ключей новостей нет"
         now_min = int(self.now() // 60)
         items, errs = [], []
@@ -132,6 +153,7 @@ class Recon:
                 f"🔎 Разведка: свежих новостей за {FRESH_MIN // 60} ч не нашёл"
         lines = [HEAD]
         for m, src, title in shown:
+            title = await self.ru(title)
             when = time.strftime("%H:%M", time.gmtime(m * 60 + 3 * 3600))
             lines.append(f"• {when} {src} — {_cut(title)} ({'до тревоги' if m < t_alert else 'после начала'})")
         return "\n".join(lines)
