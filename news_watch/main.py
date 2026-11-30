@@ -215,6 +215,7 @@ async def amain() -> None:
     from .panic.engine import Panic
     from .panic.feed import Feed
     from .panic.loop import panic_loop
+    from .panic.recon import Recon
     if not C.TG_TOKEN or not C.TG_CHAT_ID:
         raise SystemExit("нет NEWS_TG_TOKEN / NEWS_TG_CHAT_ID — bin/set_token")
     st = State()
@@ -222,9 +223,10 @@ async def amain() -> None:
         net, bot = Net(s), Bot(s, C.TG_TOKEN, C.TG_CHAT_ID)
         w = Watch(net, bot, st)
         panic = Panic(C.STATE_DIR, test=os.environ.get("NEWS_PANIC_TEST", "1") == "1") if os.environ.get("NEWS_PANIC", "1") == "1" else None
-        loops = [tg_loop(bot, Dialog(st, w.add_coin, panic)), watch_loop(w)]
+        recon = Recon(net) if panic is not None else None
+        loops = [tg_loop(bot, Dialog(st, w.add_coin, panic, recon=recon)), watch_loop(w)]
         if panic is not None:
-            loops.append(panic_loop(panic, Feed(net), bot, C.quiet_minute))
+            loops.append(panic_loop(panic, Feed(net), bot, C.quiet_minute, recon=recon))
         await asyncio.gather(*loops)
 
 

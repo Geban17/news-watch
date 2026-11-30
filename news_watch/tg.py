@@ -38,10 +38,10 @@ class Bot:
 class Dialog:
     """Разговор с Олегом. `add_coin(тикер)` → текст ответа; `state` — State (coins.json)."""
 
-    def __init__(self, state, add_coin, panic=None, now=None):
+    def __init__(self, state, add_coin, panic=None, now=None, recon=None):
         import time as _t
         self.st, self.add_coin, self.waiting = state, add_coin, False
-        self.panic, self.now = panic, (now or _t.time)
+        self.panic, self.now, self.recon = panic, (now or _t.time), recon
 
     def panic_reply(self, text: str | None, data: str | None) -> list[tuple[str, dict | None]] | None:
         """Кнопки бота паники. None — не наша кнопка."""
@@ -88,6 +88,10 @@ class Dialog:
         pr = self.panic_reply(text, None) if text in (MARKET, ALERTS, SETTINGS, PAUSE, SAMPLE) else None
         if pr is not None:
             self.waiting = False
+            if text == SAMPLE:                       # 🧪 пример — с настоящей разведкой (что пишут сейчас)
+                from .panic.recon import fill
+                t = int(self.now() // 60) - 1
+                pr = [((await fill(txt, self.recon, t, "BTC", 1))[0], kb) for txt, kb in pr]
             return pr
         if text in ("/start", LIST):
             self.waiting = False

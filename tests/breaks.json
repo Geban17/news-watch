@@ -240,8 +240,71 @@
  {
   "file": "news_watch/panic/engine.py",
   "old": "                 \"\",\n                 f\"Данные свежие:",
-  "new": "                 \"\", \"💼 У нас открыто\", S.NOT_SEEN_BOOK, \"\",\n                 f\"Данные свежие:",
+  "new": "                 \"\", \"💼 У нас открыто\", \"Не вижу: служба отделена от боя\", \"\",\n                 f\"Данные свежие:",
   "expect": 1,
   "why": "блок «У нас открыто — не вижу» вернулся"
+ },
+ {
+  "file": "news_watch/panic/feed.py",
+  "old": "if last_i is not None and 2 <= closed - last_i <= PAUSE_FILL_MAX:",
+  "new": "if last_i is not None and 2 <= closed - last_i <= 0:",
+  "expect": 1,
+  "why": "после паузы рынок не дочитывается — обвал в паузе пропущен"
+ },
+ {
+  "file": "news_watch/panic/engine.py",
+  "old": "if t < now_closed else None",
+  "new": "if t < now_closed - 100 else None",
+  "expect": 1,
+  "why": "нет пометки «случилось в ЧЧ:ММ»"
+ },
+ {
+  "file": "news_watch/panic/screens.py",
+  "old": "    down = min(max(cont, 0.0), 1.0 - full)",
+  "new": "    down = min(max(cont, 0.0), 1.0)",
+  "expect": 1,
+  "why": "доли по срокам не складываются в 10"
+ },
+ {
+  "file": "news_watch/panic/recon.py",
+  "old": "            self.off_until[src] = self.now() + OFF_S",
+  "new": "            self.off_until[src] = 0",
+  "expect": 1,
+  "why": "после отказа источник не молчит сутки"
+ },
+ {
+  "file": "news_watch/panic/recon.py",
+  "old": "        if t_alert - FRESH_MIN <= m <= now_min and k not in seen:",
+  "new": "        if m <= now_min and k not in seen:",
+  "expect": 1,
+  "why": "старые новости в разведке"
+ },
+ {
+  "file": "news_watch/panic/recon.py",
+  "old": "        if len(pick(items, t_alert, now_min)) < 2 and self._live(\"tavily\"):",
+  "new": "        if len(pick(items, t_alert, now_min)) < 9 and self._live(\"tavily\"):",
+  "expect": 1,
+  "why": "Tavily тратится при достатке Finnhub"
+ },
+ {
+  "file": "news_watch/panic/engine.py",
+  "old": "                ep[\"recon\"] = block",
+  "new": "                ep[\"recon\"] = None",
+  "expect": 1,
+  "why": "дополнение тревоги стирает разведку"
+ },
+ {
+  "file": "news_watch/panic/recon.py",
+  "old": "    fresh.sort(key=lambda x: (not KEYWORDS.search(x[2]), -x[0]))",
+  "new": "    fresh.sort(key=lambda x: -x[0])",
+  "expect": 1,
+  "why": "разведка не предпочитает заголовки про рынок"
+ },
+ {
+  "file": "news_watch/panic/screens.py",
+  "old": "    lines += [\"\", itog_line, *hint_lines, \"Решение за тобой — бот только считает.\"]",
+  "new": "    lines += [\"\"]",
+  "expect": 3,
+  "why": "🎯 / 💡 / «Решение» пропали из шапки тревоги"
  }
 ]

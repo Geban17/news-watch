@@ -2,6 +2,7 @@
 import asyncio
 import json
 import math
+import time
 
 import pytest
 
@@ -162,10 +163,27 @@ def test_alert_text_has_all_blocks_and_test_marks(tmp_path):
     txt = [a for a in p.on_minute(t) if a.kind == "send"][0].text
     for part in ("🧪 тест", "📏 Что сейчас", "Биткоин −6.0 % за 15 минут", "📍 Откуда", "От 100", "📊 Что было после похожих — случаев 182 (2021–2026)",
                  "Через 15 мин:", "Через 1 ч:", "Через 4 ч:", "в плохой обычный день — на 4.9 %", "🪙 Монеты",
-                 "💼 Что у нас задето", "Не вижу: служба отделена от боя", "💡 Если открыты лонги — по истории чаще выгоднее",
+                 "💡 Если открыты лонги — по истории чаще выгоднее",
                  "Решение за тобой", "🎯 Итог: чаще НЕ возвращается к 100 за сутки — так было в 6–9 случаях из 10 (по годам)",
+                 "Через 15 мин: вниз — 3, отскок частично — 7, вернулось полностью — 0 (из 10)",
+                 "В 2026 похожих пока 18 — мало для отдельной проверки, считаю по всем годам",
                  "Итог ещё не проверен вперёд"):
         assert part in txt, part
+    assert "💼" not in txt and "Не вижу: служба отделена от боя" not in txt
+    # порядок Олега 30.11 15:41: заголовок → 🎯 → 💡 → «Решение за тобой» → Что сейчас → Откуда → Что было после → Монеты
+    order = ["📉 🔴 РЫНОК ВАЛИТСЯ", "🎯 Итог", "💡 Если открыты лонги", "💡 Если открыты шорты", "Решение за тобой", "📏 Что сейчас",
+             "📍 Откуда", "📊 Что было после похожих", "🪙 Монеты"]
+    pos = [txt.index(x) for x in order]
+    assert pos == sorted(pos), list(zip(order, pos))
+
+
+def test_split10_sums_to_ten_and_never_negative():
+    from news_watch.panic.screens import split10
+    for cont, ret in [(0.3352, 0.0), (0.3333, 0.4742), (0.3615, 0.6432), (1.0, 1.0), (0.0, 0.0), (0.05, 0.05), (0.45, 0.45)]:
+        x, y, z = split10(cont, ret)
+        assert x + y + z == 10 and min(x, y, z) >= 0, (cont, ret)
+    assert split10(0.3615, 0.6432) == (4, 0, 6)          # пересечение «дальше» и «вернулось» — вернувшиеся не считаются «дальше»
+    assert split10(0.3333, 0.4742) == (3, 2, 5)
 
 
 def test_rise_alert_has_no_coin_multipliers(tmp_path):
@@ -354,4 +372,197 @@ def test_market_screen_stale_over_5_minutes_says_no_data(tmp_path):
 
 def test_market_screen_has_no_book_block(tmp_path):
     txt = _market_engine(tmp_path).market_now(T0 + 2 * DAY - 1)
-    assert "У нас открыто" not in txt and S.NOT_SEEN_BOOK not in txt
+    assert "У нас открыто" not in txt and "Не вижу: служба отделена от боя" not in txt
+
+
+# ---------------- дочитка после паузы сбора (Олег 30.11): обвал внутри паузы → тревога сразу после неё, «случилось в ЧЧ:ММ»
+def test_crash_inside_pause_comes_after_pause_with_happened_at(tmp_path):
+    from news_watch.panic.feed import Feed
+    from news_watch.panic.loop import Fence, round_once
+
+    L = T0 + 31 * DAY + 100                    # последняя минута, собранная до паузы
+    clock = {"now": (L + 1) * 60 + 5}
+    p = Panic(tmp_path, test=True, now=lambda: clock["now"])
+    p.btc, p.idx = calm(31), calm(31, base=1.0)
+    p.settings["night"] = True
+    flat(p, T0 + 31 * DAY, L + 1)
+
+    def px(sym, m):                            # монеты: −2 % в минуту L+2 (внутри паузы L+1..L+3); биткоин ровный
+        return 100.0 * (0.98 if m >= L + 2 and sym != "BTCUSDT" else 1.0)
+
+    for m in (L - 1, L):
+        p.put_coins(m, {s: px(s, m) for s in N.INDEX_COINS})
+    p.processed = L
+
+    class Net:
+        def __init__(self):
+            self.calls = []
+
+        async def get(self, url, params=None):
+            now_min = int(clock["now"] // 60)
+            self.calls.append((url.rsplit("/", 1)[-1], (params or {}).get("symbol")))
+            if "klines" in url:
+                sym = params["symbol"]
+                if "startTime" in params:
+                    a, b = params["startTime"] // 60000, params["endTime"] // 60000
+                else:
+                    a, b = now_min - params["limit"] + 1, now_min
+                return json.dumps([[m * 60000, "1", "1", "1", str(px(sym, m)), "0"] for m in range(a, b + 1)]).encode(), None
+            return json.dumps([{"symbol": s, "price": str(px(s, now_min - 1))} for s in N.INDEX_COINS]).encode(), None
+
+    class Bot:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, text, markup=None):
+            self.sent.append(text)
+            return len(self.sent)
+
+    net, bot = Net(), Bot()
+    feed = Feed(net, now=lambda: clock["now"])
+    for k in range(1, 4):                      # пауза: три оборота без сбора
+        clock["now"] = (L + 1 + k) * 60 + 5
+        asyncio.run(round_once(p, feed, bot, Fence(bot), lambda m: True))
+    assert bot.sent == [] and net.calls == []
+    clock["now"] = (L + 5) * 60 + 5            # первый оборот после паузы: закрыта минута L+4
+    asyncio.run(round_once(p, feed, bot, Fence(bot), lambda m: False))
+    speed = [t for t in bot.sent if "⚡ 📉 БЫСТРОЕ ПАДЕНИЕ" in t]
+    assert len(speed) == 1, bot.sent
+    assert "Рынок (20 монет без биткоина) · " in speed[0]
+    assert f"Случилось в {S.msk(L + 2)} — в паузе сбора, узнал в {S.msk(L + 5)}" in speed[0]
+    assert p.idx.get(L + 1) > 0 and p.idx.get(L + 2) > 0 and p.idx.get(L + 3) > 0      # дыры рынка нет
+    assert sum(1 for c in net.calls if c[0] == "klines" and c[1] != "BTCUSDT") == 20    # по запросу на монету
+    assert ("price", None) not in net.calls                                            # снимок не нужен — свечи
+
+
+# ---------------- 🔎 разведка (Олег 30.11): 2–3 свежих заголовка в тревоге — Finnhub, недобор — Tavily
+class _NewsNet:
+    def __init__(self, fh=None, tv=None, fh_err=None, tv_err=None):
+        self.fh, self.tv, self.fh_err, self.tv_err, self.calls = fh or [], tv or [], fh_err, tv_err, []
+
+    async def get(self, url, params=None, headers=None):
+        self.calls.append(("finnhub", headers))
+        return (None, self.fh_err) if self.fh_err else (json.dumps(self.fh).encode(), None)
+
+    async def post_json(self, url, body, headers=None):
+        self.calls.append(("tavily", headers, body))
+        return (None, self.tv_err) if self.tv_err else (json.dumps({"results": self.tv}).encode(), None)
+
+
+_NOW = 1_796_000_000                   # секунды; минута тревоги — за 2 минуты до «сейчас»
+_TA = _NOW // 60 - 2
+_KEYS = {"FINNHUB_API_KEY": "fh-SECRET-1", "TAVILY_API_KEY": "tv-SECRET-2"}
+
+
+def _fh(min_ago, title, src="CoinDesk"):
+    return {"datetime": (_NOW // 60 - min_ago) * 60, "headline": title, "source": src}
+
+
+def test_recon_finnhub_enough_no_tavily_and_no_keys_in_text():
+    from news_watch.panic.recon import HEAD, Recon
+    net = _NewsNet(fh=[_fh(5, "Bitcoin slides below $60,000 as liquidations mount"), _fh(30, "Ethereum devs schedule upgrade"),
+                       _fh(60, "Crypto market sell-off deepens"), _fh(400, "Bitcoin old news")])
+    txt = asyncio.run(Recon(net, env=_KEYS, now=lambda: _NOW).block(_TA, "BTC", 1))
+    assert txt.splitlines()[0] == HEAD and len(txt.splitlines()) == 4
+    assert "Bitcoin old news" not in txt                              # старше 3 ч до тревоги — нет
+    assert "(после начала)" not in txt.splitlines()[1] and "(до тревоги)" in txt
+    assert [c[0] for c in net.calls] == ["finnhub"]                    # свежих ≥ 2 — Tavily не тратим
+    assert "SECRET" not in txt and net.calls[0][1] == {"X-Finnhub-Token": "fh-SECRET-1"}
+
+
+def test_recon_prefers_market_words_and_keeps_three_by_time():
+    from news_watch.panic.recon import pick
+    items = [(_TA - 10, "a", "Bitcoin drops 3%"), (_TA - 5, "b", "NFT game raises seed round"), (_TA - 20, "c", "Crypto market crash"),
+             (_TA - 1, "d", "Fed signals rate pause"), (_TA - 2, "e", "Exchange lists new memecoin"), (_TA - 1, "d2", "Fed signals rate pause")]
+    got = pick(items, _TA, _TA + 2)
+    assert [x[2] for x in got] == ["Crypto market crash", "Bitcoin drops 3%", "Fed signals rate pause"]
+
+
+def test_recon_refusal_switches_to_tavily_and_silences_finnhub_for_a_day():
+    from news_watch.panic.recon import Recon
+    clock = {"now": _NOW}
+    net = _NewsNet(fh_err="отказ 429", tv=[{"title": "Bitcoin tumbles on tariff news", "url": "https://www.reuters.com/x",
+                                             "published_date": time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(_NOW - 600))}])
+    r = Recon(net, env=_KEYS, now=lambda: clock["now"])
+    txt = asyncio.run(r.block(_TA, "BTC", 1))
+    assert "reuters.com — Bitcoin tumbles on tariff news (до тревоги)" in txt
+    assert net.calls[1][1] == {"Authorization": "Bearer tv-SECRET-2"} and "positions" not in json.dumps(net.calls[1][2])
+    net.calls.clear()
+    clock["now"] = _NOW + 3600
+    asyncio.run(r.block(_TA + 60, "BTC", 1))
+    assert [c[0] for c in net.calls] == ["tavily"]                     # Finnhub молчит сутки после отказа
+
+
+def test_recon_words_when_nothing_and_without_keys():
+    from news_watch.panic.recon import Recon
+    assert asyncio.run(Recon(_NewsNet(), env={}, now=lambda: _NOW).block(_TA, "BTC", 1)) == "🔎 Разведка: ключей новостей нет"
+    assert asyncio.run(Recon(_NewsNet(), env=_KEYS, now=lambda: _NOW).block(_TA, "IDX", -1)) == \
+        "🔎 Разведка: свежих новостей за 3 ч не нашёл"
+    txt = asyncio.run(Recon(_NewsNet(fh_err="нет связи (OSError)", tv_err="ответ 500"), env=_KEYS, now=lambda: _NOW).block(_TA, "BTC", 1))
+    assert txt == "🔎 Разведка: новости не ответили (Finnhub — нет связи (OSError); Tavily — ответ 500)"
+
+
+def test_recon_slow_news_does_not_hold_alert(monkeypatch):
+    from news_watch.panic import recon as R
+
+    class Slow(_NewsNet):
+        async def get(self, url, params=None, headers=None):
+            await asyncio.sleep(5)
+
+    monkeypatch.setattr(R, "WAIT_S", 0.05)
+    assert asyncio.run(R.Recon(Slow(), env=_KEYS, now=lambda: _NOW).block(_TA, "BTC", 1)) == "🔎 Разведка: новости не ответили за 0.05 с"
+
+
+def test_alert_gets_recon_block_and_keeps_it_on_later_edits(tmp_path):
+    from news_watch.panic import recon as R
+    from news_watch.panic.loop import do
+
+    p = engine(tmp_path)
+    t = T0 + 31 * DAY + 100
+    flat(p, T0 + 31 * DAY, t)
+    p.btc.put(t, 94.0)
+    p.settings["night"] = True
+    acts = p.on_minute(t)
+    assert R.WAIT_LINE in acts[0].text and acts[0].recon == (t, "BTC", 1)
+
+    class Rc:
+        async def block(self, ta, line, side):
+            return f"{R.HEAD}\n• 12:00 CoinDesk — Bitcoin slides (до тревоги)"
+
+    class Bot:
+        def __init__(self):
+            self.sent, self.edits = [], []
+
+        async def send(self, text, markup=None):
+            self.sent.append(text)
+            return 777
+
+        async def edit(self, mid, text, markup=None):
+            self.edits.append(text)
+
+    bot = Bot()
+    asyncio.run(do(p, bot, acts, Rc()))
+    assert "• 12:00 CoinDesk — Bitcoin slides" in bot.sent[0] and R.WAIT_LINE not in bot.sent[0]
+    pos = [bot.sent[0].index(x) for x in ("📍 Откуда", "🔎 Разведка", "📊 Что было после похожих")]
+    assert pos == sorted(pos)
+    p.btc.put(t + 1, 91.0)                                           # дополнение −8 % правит сообщение
+    asyncio.run(do(p, bot, p.on_minute(t + 1), Rc()))
+    assert bot.edits and "• 12:00 CoinDesk — Bitcoin slides" in bot.edits[-1] and R.WAIT_LINE not in bot.edits[-1]
+
+
+def test_sample_button_shows_real_recon(tmp_path):
+    from news_watch.panic import recon as R
+    from news_watch.tg import Dialog, SAMPLE
+
+    class St:
+        coins = {}
+
+    class Rc:
+        async def block(self, ta, line, side):
+            return f"{R.HEAD}\n• 15:02 Cointelegraph — WLFI crash (до тревоги)"
+
+    d = Dialog(St(), None, engine(tmp_path), now=lambda: (T0 + 31 * DAY + 10) * 60, recon=Rc())
+    txt = asyncio.run(d.on_update({"message": {"chat": {"id": 5}, "text": SAMPLE}}, "5"))[0][0]
+    assert "• 15:02 Cointelegraph — WLFI crash" in txt and R.WAIT_LINE not in txt
+    d2 = Dialog(St(), None, engine(tmp_path), now=lambda: (T0 + 31 * DAY + 10) * 60)
+    assert "🔎 Разведка: не подключена" in asyncio.run(d2.on_update({"message": {"chat": {"id": 5}, "text": SAMPLE}}, "5"))[0][0]

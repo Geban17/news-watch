@@ -12,6 +12,8 @@ User=news
 Group=news
 WorkingDirectory=/opt/news-watch
 EnvironmentFile=/opt/news-watch/.env
+# ключи новостей для 🔎 разведки (Tavily, Finnhub; Олег 29.11 / 30.11) — отдельным файлом root 600, не в git; нет файла — разведка «ключей нет»
+EnvironmentFile=-/opt/news-watch/panic_news.env
 Environment=NEWS_STATE_DIR=/opt/news-watch/state
 ExecStart=/opt/news-watch/.venv/bin/python -m news_watch.main
 Restart=on-failure

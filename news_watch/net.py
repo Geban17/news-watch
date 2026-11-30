@@ -25,7 +25,14 @@ class Net:
     def muted(self, url: str) -> bool:
         return self.now() < self.muted_until.get(urlparse(url).hostname or "", 0)
 
-    async def get(self, url: str, params: dict | None = None) -> tuple[bytes | None, str | None]:
+    async def get(self, url: str, params: dict | None = None, headers: dict | None = None) -> tuple[bytes | None, str | None]:
+        return await self._req("GET", url, params=params, headers=headers)
+
+    async def post_json(self, url: str, body: dict, headers: dict | None = None) -> tuple[bytes | None, str | None]:
+        return await self._req("POST", url, json=body, headers=headers)
+
+    async def _req(self, method: str, url: str, params: dict | None = None, json: dict | None = None,
+                   headers: dict | None = None) -> tuple[bytes | None, str | None]:
         host = urlparse(url).hostname or ""
         if self.muted(url):
             return None, "молчит после отказа"
@@ -35,7 +42,9 @@ class Net:
             await self.sleep(wait)
         self.last[host] = self.now()
         try:
-            async with self.session.get(url, params=params, headers={"User-Agent": UA}) as r:
+            h = {"User-Agent": UA, **(headers or {})}
+            ctx = self.session.get(url, params=params, headers=h) if method == "GET" else self.session.post(url, json=json, headers=h)
+            async with ctx as r:
                 body = await r.read()
                 if r.status in REFUSAL:
                     self.muted_until[host] = self.now() + C.MUTE_ON_REFUSAL_S

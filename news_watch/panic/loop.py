@@ -9,11 +9,17 @@ import time
 log = logging.getLogger("news_watch.panic")
 
 
-async def do(eng, bot, acts) -> None:
+async def do(eng, bot, acts, recon=None) -> None:
+    from .recon import fill
     for a in acts:
         try:
             if a.kind == "send":
-                mid = await bot.send(a.text, a.markup)
+                text = a.text
+                if a.recon is not None:
+                    text, block = await fill(text, recon, *a.recon)
+                    if block:
+                        eng.set_recon(a.aid, block)
+                mid = await bot.send(text, a.markup)
                 eng.bound(a.aid, mid)
             else:
                 await bot.edit(a.message_id, a.text, a.markup)
@@ -43,7 +49,7 @@ class Fence:
                 pass
 
 
-async def round_once(eng, feed, bot, fence: Fence, quiet) -> None:
+async def round_once(eng, feed, bot, fence: Fence, quiet, recon=None) -> None:
     """Один оборот: сбор (кроме тихих минут) → расчёт каждой новой закрытой минуты → действия. Любая ошибка — в забор."""
     try:
         now_min = int(eng.now() // 60)
@@ -53,7 +59,7 @@ async def round_once(eng, feed, bot, fence: Fence, quiet) -> None:
             if m <= eng.processed:
                 continue
             for mm in range(eng.processed + 1 if eng.processed else m, m + 1):
-                await do(eng, bot, eng.on_minute(mm))
+                await do(eng, bot, eng.on_minute(mm), recon)
             eng.processed = m
         if now_min % 10 == 0:
             eng.save()
@@ -62,7 +68,7 @@ async def round_once(eng, feed, bot, fence: Fence, quiet) -> None:
         await fence.fail(f"ошибка расчёта: {type(e).__name__}")
 
 
-async def panic_loop(eng, feed, bot, quiet, sleep=asyncio.sleep) -> None:
+async def panic_loop(eng, feed, bot, quiet, sleep=asyncio.sleep, recon=None) -> None:
     fence = Fence(bot)
     try:
         why = await feed.warm(eng)
@@ -72,5 +78,5 @@ async def panic_loop(eng, feed, bot, quiet, sleep=asyncio.sleep) -> None:
     except Exception as e:                        # noqa: BLE001
         await fence.fail(f"старт: {type(e).__name__}")
     while True:
-        await round_once(eng, feed, bot, fence, quiet)
+        await round_once(eng, feed, bot, fence, quiet, recon)
         await sleep(60 - time.time() % 60 + 5)

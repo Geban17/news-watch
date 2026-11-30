@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import numbers as N
+from . import recon as R
 from . import screens as S
 from .db import Journal
 from .move import Case, LineWatch, SpeedWatch, usual
@@ -23,6 +24,7 @@ class Action:
     markup: dict | None = None
     aid: int | None = None     # строка журнала, к которой привязать номер сообщения
     message_id: int | None = None
+    recon: tuple | None = None # (минута тревоги, линия, сторона) — в тексте строка ожидания разведки
 
 
 def msk_hour(minute: int) -> int:
@@ -180,10 +182,15 @@ class Panic:
         txt_not = f"НЕ возвращается к {price(c.ref)} за сутки"
         txt_yes = f"возвращается к {price(c.ref)} за сутки"
         return dict(lead=c, other=ep.get("other"), now_price=now_p, stats=st, n_hist=self.n_hist(key, hist),
-                    freq=(min(years.values()), max(years.values())), bad=N.BAD[(c.line, c.side)], fresh=N.FRESH_NOTE[(c.line, c.side)],
+                    freq=(min(years.values()), max(years.values())), bad=N.BAD[(c.line, c.side)], fresh=S.fresh_line(hist["by_year"].get(2026, 0) + self.journal.live_years(key, "not_back", 1440).get(2026, (0, 0))[1]),
                     coins=coins, speed5=sp, other_move=om, itog=itog(self.years_main(key, c.line, c.side), txt_not, txt_yes),
                     said=itog_side(self.years_main(key, c.line, c.side)), up=st[240]["up"], steps=ep.get("steps", []),
-                    end=ep.get("end"), test=self.test)
+                    end=ep.get("end"), test=self.test, recon=ep.get("recon"))
+
+    def _late(self, t: int) -> str | None:
+        """Минута посчитана позже своего срока (дочитана после паузы сбора) → «случилось в ЧЧ:ММ»."""
+        now_closed = int(self.now() // 60) - 1
+        return f"Случилось в {S.msk(t)} — в паузе сбора, узнал в {S.msk(now_closed + 1)}" if t < now_closed else None
 
     def _main(self, c: Case, t: int) -> list[Action]:
         key = f"{c.line}{c.side:+d}"
@@ -202,7 +209,8 @@ class Panic:
                                said=v["said"], itog=v["itog"], sent=gate)
         ep["aid"] = aid
         if gate == "sent":
-            return [Action("send", S.main_alert(v), S.ALERT_KB, aid=aid)]
+            v["late"], v["recon"] = self._late(t), R.WAIT_LINE
+            return [Action("send", S.main_alert(v), S.ALERT_KB, aid=aid, recon=(c.t, c.line, c.side))]
         if gate == "pause":
             return [Action("send", S.pause_line(c, c.price), None, aid=None)]
         return []
@@ -230,8 +238,9 @@ class Panic:
         om = (o.get(t) / o.get(t - r["w"]) - 1) if o.get(t) > 0 and o.get(t - r["w"]) > 0 else None
         yrs = {y: n for y, n in hist["by_year"].items() if y in N.YEARS}
         view = dict(rule=r, t=t, start=j.start, price=j.price, other_move=om, stats=st, n_hist=self.n_hist(key, hist),
-                    freq=(min(yrs.values()), max(yrs.values())), base=r["base"], itog=it, up=st[r["h"]]["up"], test=self.test)
-        return [Action("send", S.speed_alert(view), S.ALERT_KB, aid=aid)]
+                    freq=(min(yrs.values()), max(yrs.values())), base=r["base"], itog=it, up=st[r["h"]]["up"], test=self.test,
+                    late=self._late(t), recon=R.WAIT_LINE)
+        return [Action("send", S.speed_alert(view), S.ALERT_KB, aid=aid, recon=(t, r["line"], r["side"]))]
 
     def _episodes(self, t: int) -> list[Action]:
         acts = []
@@ -256,6 +265,12 @@ class Panic:
                     acts.append(Action("edit", S.main_alert(self._main_view(ep, t)), None, message_id=ep["msg_id"]))
                 del self.episodes[side]
         return acts
+
+    def set_recon(self, aid: int | None, block: str) -> None:
+        """Блок разведки — в эпизод: дополнения и «отбой» правят сообщение, не теряя его."""
+        for ep in self.episodes.values():
+            if aid is not None and ep.get("aid") == aid:
+                ep["recon"] = block
 
     def bound(self, aid: int | None, message_id: int) -> None:
         if aid is None:
@@ -386,7 +401,7 @@ class Panic:
         c = Case("BTC", 1, t, 60, 96400.0, 91390.0, 6.0)
         ep = {"lead": c, "steps": [], "t": t}
         v = self._main_view(ep, t)
-        v.update(now_price=91390.0, other_move=-0.064, speed5=-0.011, coins=(17, 20, -0.064), test=True)
+        v.update(now_price=91390.0, other_move=-0.064, speed5=-0.011, coins=(17, 20, -0.064), test=True, recon=R.WAIT_LINE)
         return "🧪 ПРИМЕР — не настоящая тревога (ход выдуман, числа истории настоящие)\n\n" + S.main_alert(v)
 
     def on_button(self, data: str, t: int) -> list[tuple[str, dict | None]]:

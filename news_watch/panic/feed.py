@@ -14,6 +14,7 @@ from . import numbers as N
 
 BASE = "https://fapi.binance.com"
 GAP_MAX_MIN = 48 * 60
+PAUSE_FILL_MAX = 60              # рынок дочитывается свечами монет, если пропущено ≤ 60 минут (больше — ход от снимка)
 
 
 def parse_klines(raw: bytes) -> list[tuple[int, float]]:
@@ -82,21 +83,46 @@ class Feed:
         return None
 
     async def tick(self, eng) -> list[int]:
-        """Одна минута: свечи биткоина + снимок цен. → закрытые минуты, которые пора считать."""
+        """Одна минута: свечи биткоина + снимок цен. → закрытые минуты, которые пора считать.
+
+        После паузы сбора (тихие минуты боя или сбой) — дочитка пропущенных минут свечами: биткоин — одним запросом с последней
+        минуты, рынок — по запросу на монету (≤ PAUSE_FILL_MAX минут). Правила тревоги потом проходят по каждой дочитанной минуте
+        (loop.round_once), тревога приходит с пометкой «случилось в ЧЧ:ММ»."""
         now_min = int(self.now() // 60)
         closed = now_min - 1
-        raw, err = await self.net.get(f"{BASE}/fapi/v1/klines", {"symbol": "BTCUSDT", "interval": "1m", "limit": 5})
-        if raw is None:
+        last_b = eng.btc.last
+        if last_b is not None and 4 < closed - last_b <= GAP_MAX_MIN:
+            rows, err = await self.klines("BTCUSDT", last_b + 1, closed), "нет ответа"
+            raw = b"" if rows is not None else None
+        else:
+            raw, err = await self.net.get(f"{BASE}/fapi/v1/klines", {"symbol": "BTCUSDT", "interval": "1m", "limit": 5})
+            rows = parse_klines(raw) if raw is not None else None
+        if rows is None:
             eng.status = f"не вижу: биткоин — {err}"
         else:
-            for m, c in parse_klines(raw):
+            for m, c in rows:
                 if m <= closed:
                     eng.put_btc(m, c)
-        raw, err = await self.net.get(f"{BASE}/fapi/v1/ticker/price")
-        if raw is None:
-            eng.status = f"не вижу: цены монет — {err}"
+        last_i = eng.idx.last
+        if last_i is not None and 2 <= closed - last_i <= PAUSE_FILL_MAX:
+            got = {}
+            for sym in N.INDEX_COINS:
+                r = await self.klines(sym, last_i + 1, closed)
+                if r:
+                    got[sym] = dict(r)
+            if got:
+                for m in range(last_i + 1, closed + 1):
+                    eng.put_coins(m, {s: d[m] for s, d in got.items() if m in d})
+                raw = b""
+            else:
+                raw, err = None, "свечи монет не пришли"
+                eng.status = f"не вижу: цены монет — {err}"
         else:
-            eng.put_coins(closed, parse_prices(raw))
-        if raw is not None:
+            raw, err = await self.net.get(f"{BASE}/fapi/v1/ticker/price")
+            if raw is None:
+                eng.status = f"не вижу: цены монет — {err}"
+            else:
+                eng.put_coins(closed, parse_prices(raw))
+        if raw is not None and rows is not None:
             eng.status = "вижу"
         return [closed]
