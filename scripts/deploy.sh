@@ -12,7 +12,7 @@ SERVER="${NEWS_SERVER:-root@209.250.234.38}"
 REMOTE=/opt/news-watch
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="$ROOT/.venv/bin/python"
-BATTLE="ambush-live ambush-2h@oleg ambush-watchdog ambush-tg-admin paper-g0607 hq-bot"
+BATTLE="gbot@a15 gbot@g18b ambush-watchdog ambush-tg-admin hq-bot"   # бой 30.11: 15м и книги на ядре (ambush-live, 2ч, paper-g0607 сняты)
 cd "$ROOT"
 die() { echo "ОТКАЗ: $*" >&2; exit 1; }
 
