@@ -101,7 +101,7 @@
   "file": "news_watch/tg.py",
   "old": "        if str(msg.get(\"chat\", {}).get(\"id\")) != chat_id:",
   "new": "        if str(msg.get(\"chat\", {}).get(\"id\")) == \"never\":",
-  "expect": 1,
+  "expect": 2,
   "why": "бот отвечает только Олегу"
  },
  {
