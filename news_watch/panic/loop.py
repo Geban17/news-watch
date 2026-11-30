@@ -1,0 +1,76 @@
+"""Паника — отдельная задача внутри процесса NewsPanic «с забором»: её ошибка не роняет новости, а новости — её.
+Сломалась — Олегу одна строка «паника: не вижу», починилась — одна строка «снова вижу»."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+log = logging.getLogger("news_watch.panic")
+
+
+async def do(eng, bot, acts) -> None:
+    for a in acts:
+        try:
+            if a.kind == "send":
+                mid = await bot.send(a.text, a.markup)
+                eng.bound(a.aid, mid)
+            else:
+                await bot.edit(a.message_id, a.text, a.markup)
+        except Exception as e:                    # noqa: BLE001 — сбой Telegram не останавливает расчёт
+            log.warning("паника, telegram: %s", e)
+
+
+class Fence:
+    def __init__(self, bot):
+        self.bot, self.broken = bot, False
+
+    async def fail(self, why: str) -> None:
+        log.warning("паника: %s", why)
+        if not self.broken:
+            self.broken = True
+            try:
+                await self.bot.send(f"🛟 Паника: не вижу ({why}) — новости работают")
+            except Exception:                     # noqa: BLE001
+                pass
+
+    async def ok(self) -> None:
+        if self.broken:
+            self.broken = False
+            try:
+                await self.bot.send("🛟 Паника: снова вижу")
+            except Exception:                     # noqa: BLE001
+                pass
+
+
+async def round_once(eng, feed, bot, fence: Fence, quiet) -> None:
+    """Один оборот: сбор (кроме тихих минут) → расчёт каждой новой закрытой минуты → действия. Любая ошибка — в забор."""
+    try:
+        now_min = int(eng.now() // 60)
+        if quiet(now_min % 60):
+            return
+        for m in await feed.tick(eng):
+            if m <= eng.processed:
+                continue
+            for mm in range(eng.processed + 1 if eng.processed else m, m + 1):
+                await do(eng, bot, eng.on_minute(mm))
+            eng.processed = m
+        if now_min % 10 == 0:
+            eng.save()
+        await fence.ok()
+    except Exception as e:                        # noqa: BLE001
+        await fence.fail(f"ошибка расчёта: {type(e).__name__}")
+
+
+async def panic_loop(eng, feed, bot, quiet, sleep=asyncio.sleep) -> None:
+    fence = Fence(bot)
+    try:
+        why = await feed.warm(eng)
+        if why:
+            await fence.fail(why)
+        eng.replay_quiet(int(eng.now() // 60) - 1)
+    except Exception as e:                        # noqa: BLE001
+        await fence.fail(f"старт: {type(e).__name__}")
+    while True:
+        await round_once(eng, feed, bot, fence, quiet)
+        await sleep(60 - time.time() % 60 + 5)

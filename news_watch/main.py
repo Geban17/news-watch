@@ -211,13 +211,21 @@ async def watch_loop(w: Watch) -> None:
 
 async def amain() -> None:
     import aiohttp
+    import os
+    from .panic.engine import Panic
+    from .panic.feed import Feed
+    from .panic.loop import panic_loop
     if not C.TG_TOKEN or not C.TG_CHAT_ID:
         raise SystemExit("нет NEWS_TG_TOKEN / NEWS_TG_CHAT_ID — bin/set_token")
     st = State()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
         net, bot = Net(s), Bot(s, C.TG_TOKEN, C.TG_CHAT_ID)
         w = Watch(net, bot, st)
-        await asyncio.gather(tg_loop(bot, Dialog(st, w.add_coin)), watch_loop(w))
+        panic = Panic(C.STATE_DIR, test=os.environ.get("NEWS_PANIC_TEST", "1") == "1") if os.environ.get("NEWS_PANIC", "1") == "1" else None
+        loops = [tg_loop(bot, Dialog(st, w.add_coin, panic)), watch_loop(w)]
+        if panic is not None:
+            loops.append(panic_loop(panic, Feed(net), bot, C.quiet_minute))
+        await asyncio.gather(*loops)
 
 
 if __name__ == "__main__":

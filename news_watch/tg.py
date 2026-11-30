@@ -5,7 +5,11 @@ import json
 import re
 
 ADD, LIST, REMOVE = "➕ монета", "📋 мои монеты", "➖ убрать"
-KEYBOARD = {"keyboard": [[{"text": ADD}, {"text": LIST}, {"text": REMOVE}]], "resize_keyboard": True}
+# Бот паники (Олег 30.11): второй и третий ряд.
+MARKET, ALERTS, SETTINGS, PAUSE, SAMPLE = "📊 Рынок сейчас", "🔔 Последние тревоги", "⚙️ Настройки", "⏸ Пауза", "🧪 тест"
+KEYBOARD = {"keyboard": [[{"text": ADD}, {"text": LIST}, {"text": REMOVE}],
+                         [{"text": MARKET}, {"text": ALERTS}],
+                         [{"text": SETTINGS}, {"text": PAUSE}, {"text": SAMPLE}]], "resize_keyboard": True}
 TICKER_RE = re.compile(r"^[A-Z0-9]{2,15}$")
 
 
@@ -25,16 +29,41 @@ class Bot:
                               reply_markup=markup or KEYBOARD)
         return res["message_id"]
 
-    async def edit(self, message_id: int, text: str) -> None:
+    async def edit(self, message_id: int, text: str, markup: dict | None = None) -> None:
+        extra = {"reply_markup": markup} if markup else {}
         await self.call("editMessageText", chat_id=self.chat_id, message_id=message_id, text=text,
-                        disable_web_page_preview=True)
+                        disable_web_page_preview=True, **extra)
 
 
 class Dialog:
     """Разговор с Олегом. `add_coin(тикер)` → текст ответа; `state` — State (coins.json)."""
 
-    def __init__(self, state, add_coin):
+    def __init__(self, state, add_coin, panic=None, now=None):
+        import time as _t
         self.st, self.add_coin, self.waiting = state, add_coin, False
+        self.panic, self.now = panic, (now or _t.time)
+
+    def panic_reply(self, text: str | None, data: str | None) -> list[tuple[str, dict | None]] | None:
+        """Кнопки бота паники. None — не наша кнопка."""
+        p = self.panic
+        if p is None:
+            return None
+        t = int(self.now() // 60) - 1
+        if data is not None:
+            return p.on_button(data, t) if data else []
+        if text == MARKET:
+            return [(p.market_now(t), {"inline_keyboard": [[{"text": "🔄 Обновить", "callback_data": "pn:upd"}]]})]
+        if text == ALERTS:
+            return [(p.last_alerts(), None)]
+        if text == SETTINGS:
+            from .panic.screens import SETTINGS_TEXT, settings_kb
+            return [(SETTINGS_TEXT, settings_kb(p.settings))]
+        if text == PAUSE:
+            from .panic.screens import PAUSE_KB, PAUSE_TEXT
+            return [(PAUSE_TEXT, PAUSE_KB)]
+        if text == SAMPLE:
+            return [(p.sample(t), None)]
+        return None
 
     async def on_update(self, upd: dict, chat_id: str) -> list[tuple[str, dict | None]]:
         """Ответы на одно обновление: [(текст, разметка)]. Чужой чат — пусто."""
@@ -43,6 +72,8 @@ class Dialog:
             if str(cb.get("message", {}).get("chat", {}).get("id")) != chat_id:
                 return []
             data = cb.get("data", "")
+            if data.startswith("pn:"):
+                return self.panic_reply(None, data[3:]) or []
             if data.startswith("rm:"):
                 t = data[3:]
                 if self.st.coins.pop(t, None) is not None:
@@ -54,6 +85,10 @@ class Dialog:
         if str(msg.get("chat", {}).get("id")) != chat_id:
             return []
         text = (msg.get("text") or "").strip()
+        pr = self.panic_reply(text, None) if text in (MARKET, ALERTS, SETTINGS, PAUSE, SAMPLE) else None
+        if pr is not None:
+            self.waiting = False
+            return pr
         if text in ("/start", LIST):
             self.waiting = False
             return [(self.list_text(), None)]
