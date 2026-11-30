@@ -313,3 +313,45 @@ def test_buttons_answer_and_pause_settings_toggle(tmp_path):
     cb("pn:set:speed")
     assert p.settings["speed"] is False
     assert asyncio.run(d.on_update({"message": {"chat": {"id": 6}, "text": MARKET}}, "5")) == []    # чужой чат
+
+
+# ---------------- экран «📊 Рынок сейчас» (скрин Олега 30.11 15:30: тихая минута → «нет данных» при «данные свежие»)
+def _market_engine(tmp_path, gap_idx=()):
+    eng = Panic(tmp_path, now=lambda: 0)
+    for i in range(2 * DAY):
+        m = T0 + i
+        eng.btc.put(m, 100.0 + i * 0.001)
+        if m not in gap_idx:
+            eng.idx.put(m, 1.0 + i * 0.00001)
+    return eng
+
+
+def test_market_screen_in_quiet_minute_takes_last_collected_minute(tmp_path):
+    eng = _market_engine(tmp_path)
+    last = T0 + 2 * DAY - 1
+    txt = eng.market_now(last + 1)            # тихая минута: последней закрытой минуты ещё нет
+    assert "нет данных" not in txt and "nan" not in txt.lower()
+    import re
+    assert re.search(r"Биткоин: \S+ · за час \+\d[\d.,]* %, за сутки \+\d[\d.,]* %", txt), txt
+    assert re.search(r"Рынок \(20 монет без биткоина\): за час \+\d[\d.,]* %, за сутки \+\d[\d.,]* %", txt), txt
+    assert "Данные свежие: минуту назад" in txt
+
+
+def test_market_screen_hour_ago_in_index_gap_takes_earlier_minute(tmp_path):
+    last = T0 + 2 * DAY - 1
+    gap = {last - 60, last - 59, last - 61}   # час назад была тихая минута — у рынка дыра
+    eng = _market_engine(tmp_path, gap_idx=gap)
+    txt = eng.market_now(last)
+    assert "Рынок (20 монет без биткоина): за час +" in txt
+
+
+def test_market_screen_stale_over_5_minutes_says_no_data(tmp_path):
+    eng = _market_engine(tmp_path)
+    last = T0 + 2 * DAY - 1
+    txt = eng.market_now(last + 7)
+    assert "Крипта: не вижу" in txt and "Биткоин: нет данных" in txt and "Данные свежие: 7 мин назад" in txt
+
+
+def test_market_screen_has_no_book_block(tmp_path):
+    txt = _market_engine(tmp_path).market_now(T0 + 2 * DAY - 1)
+    assert "У нас открыто" not in txt and S.NOT_SEEN_BOOK not in txt

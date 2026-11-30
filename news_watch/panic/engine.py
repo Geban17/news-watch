@@ -324,6 +324,16 @@ class Panic:
         self.processed = t_to
 
     # ---------------- экраны по кнопкам
+    @staticmethod
+    def _at(s: Series, m: int, back: int = 5) -> tuple[int | None, float]:
+        """Последнее число на минуте m или до back минут раньше: в тихие минуты (:00–:02, :15–:17, …) и до сбора текущей
+        минуты своего числа нет — берётся ближайшее прежнее, а не «нет данных»."""
+        for x in range(m, m - back - 1, -1):
+            v = s.get(x)
+            if v > 0:
+                return x, v
+        return None, math.nan
+
     def market_now(self, t: int) -> str:
         b, ix = self.btc, self.idx
         last = b.last
@@ -335,15 +345,19 @@ class Panic:
             head = "Крипта: 🟢 летит вверх"
         else:
             head = "Крипта: 🟢 спокойно"
+
         def mv(s, m):
-            a, z = s.get(t - m), s.get(t)
-            return S.pct(z / a - 1) if a > 0 and z > 0 else "нет данных"
-        p = b.get(t)
+            tz, z = self._at(s, t)
+            if tz is None:
+                return "нет данных"
+            _, a = self._at(s, tz - m)
+            return S.pct(z / a - 1) if a > 0 else "нет данных"
+        _, p = self._at(b, t)
         lines = [f"📊 Рынок сейчас · {S.msk(t)} по Москве", "", head,
                  f"Биткоин: {price(p) if p > 0 else 'нет данных'} · за час {mv(b, 60)}, за сутки {mv(b, 1440)}",
                  f"Рынок (20 монет без биткоина): за час {mv(ix, 60)}, за сутки {mv(ix, 1440)}",
                  "Пороги: ход от 5 % — биткоин ±5 %, рынок −7.5 % / +6.5 %; ⚡ рынок ±1.5 % за минуту, биткоин ±2 % за 5 минут",
-                 "", "💼 У нас открыто", S.NOT_SEEN_BOOK, "",
+                 "",
                  f"Данные свежие: {'минуту назад' if last is not None and t - last <= 1 else ('нет' if last is None else f'{t - last} мин назад')}"]
         if self.pause_until > t * 60:
             lines.append(f"⏸ Пауза до {S.msk(int(self.pause_until // 60))}")

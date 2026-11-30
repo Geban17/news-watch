@@ -215,5 +215,33 @@
   "new": "        a = _SEC_A.search(row)\n        if a:\n            continue",
   "expect": 1,
   "why": "страница пресс-релизов SEC разбирается пусто — запасной путь мёртв"
+ },
+ {
+  "file": "news_watch/panic/engine.py",
+  "old": "    def _at(s: Series, m: int, back: int = 5)",
+  "new": "    def _at(s: Series, m: int, back: int = 0)",
+  "expect": 2,
+  "why": "экран рынка снова берёт только ровно минуту t — в тихую минуту «нет данных»"
+ },
+ {
+  "file": "news_watch/panic/engine.py",
+  "old": "            _, a = self._at(s, tz - m)",
+  "new": "            a = s.get(tz - m)",
+  "expect": 1,
+  "why": "час назад тихая минута — у рынка «нет данных»"
+ },
+ {
+  "file": "news_watch/panic/engine.py",
+  "old": "            tz, z = self._at(s, t)\n",
+  "new": "            tz, z = t, s.get(t)\n",
+  "expect": 1,
+  "why": "ход за час/сутки снова от несобранной минуты"
+ },
+ {
+  "file": "news_watch/panic/engine.py",
+  "old": "                 \"\",\n                 f\"Данные свежие:",
+  "new": "                 \"\", \"💼 У нас открыто\", S.NOT_SEEN_BOOK, \"\",\n                 f\"Данные свежие:",
+  "expect": 1,
+  "why": "блок «У нас открыто — не вижу» вернулся"
  }
 ]
