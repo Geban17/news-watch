@@ -220,21 +220,21 @@
   "file": "news_watch/panic/engine.py",
   "old": "    def _at(s: Series, m: int, back: int = 5)",
   "new": "    def _at(s: Series, m: int, back: int = 0)",
-  "expect": 2,
+  "expect": 4,
   "why": "экран рынка снова берёт только ровно минуту t — в тихую минуту «нет данных»"
  },
  {
   "file": "news_watch/panic/engine.py",
-  "old": "            _, a = self._at(s, tz - m)",
-  "new": "            a = s.get(tz - m)",
+  "old": "        _, a = cls._at(s, tz - m)",
+  "new": "        a = s.get(tz - m)",
   "expect": 1,
   "why": "час назад тихая минута — у рынка «нет данных»"
  },
  {
   "file": "news_watch/panic/engine.py",
-  "old": "            tz, z = self._at(s, t)\n",
-  "new": "            tz, z = t, s.get(t)\n",
-  "expect": 1,
+  "old": "        tz, z = cls._at(s, t)\n",
+  "new": "        tz, z = t, s.get(t)\n",
+  "expect": 4,
   "why": "ход за час/сутки снова от несобранной минуты"
  },
  {
@@ -369,5 +369,23 @@
   "new": "        note = self.health.tick([s[0] for s in C.SOURCES], now)\n        if note:\n            pass",
   "expect": 1,
   "why": "«ослеп» не доходит до Олега из настоящего обхода (Контролёр 20:30, N12)"
- }
+ },
+ {"file": "news_watch/panic/engine.py", "old": "state, word, note = \"down\", \"валится\"", "new": "state, word, note = \"calm\", \"валится\"", "expect": 1,
+  "why": "market_now.json: живой эпизод вниз → state down (полоса красная)"},
+ {"file": "news_watch/panic/engine.py", "old": "state, word, note = \"blind\", \"не вижу\", self.status", "new": "state, word, note = \"calm\", \"спокойно\", self.status", "expect": 1,
+  "why": "market_now.json: данные старше 5 мин → «не вижу», не выдуманное «спокойно»"},
+ {"file": "news_watch/panic/engine.py", "old": "return None if r is None else round(r * 100, 2)", "new": "return None if r is None else round(r, 2)", "expect": 2,
+  "why": "market_now.json: ходы в процентах"},
+ {"file": "news_watch/panic/engine.py", "old": "_, a = cls._at(s, tz - m)", "new": "_, a = cls._at(s, t - m)", "expect": 1,
+  "why": "ход — от последнего собранного числа (тихая минута), общий для экрана и файла"},
+ {"file": "news_watch/panic/engine.py", "old": "\"scan\": S.msk(self.processed) if self.processed else None", "new": "\"scan\": S.msk(self.processed + 1) if self.processed else None", "expect": 1,
+  "why": "market_now.json: минута последнего расчёта"},
+ {"file": "news_watch/panic/engine.py", "old": "return few if 2 <= n % 10 <= 4 and not 12", "new": "return few if 2 <= n % 10 <= 3 and not 12", "expect": 1,
+  "why": "давность словами: «4 дня / 24 дня назад»"},
+ {"file": "news_watch/panic/engine.py", "old": "tmp.replace(self.folder / \"market_now.json\")", "new": "tmp.replace(self.folder / \"market_now.jsn\")", "expect": 2,
+  "why": "атомарная запись market_now.json"},
+ {"file": "news_watch/panic/loop.py", "old": "eng.write_market(int(eng.now() // 60))", "new": "None", "expect": 1,
+  "why": "файл пишется каждый оборот, и в тихую минуту, и при сбое расчёта"},
+ {"file": "news_watch/panic/loop.py", "old": "        except Exception as e:                    # noqa: BLE001\n            log.warning(\"паника, market_now.json", "new": "        except ValueError as e:                    # noqa: BLE001\n            log.warning(\"паника, market_now.json", "expect": 1,
+  "why": "сбой записи файла не роняет оборот и не пишет Олегу"}
 ]

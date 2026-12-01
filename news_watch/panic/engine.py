@@ -31,6 +31,23 @@ def msk_hour(minute: int) -> int:
     return time.gmtime(minute * 60 + 3 * 3600).tm_hour
 
 
+def ago(mins: int) -> str:
+    """Давность словами: «только что», «12 мин назад», «5 ч назад», «3 дня назад»."""
+    def plural(n: int, one: str, few: str, many: str) -> str:
+        if n % 10 == 1 and n % 100 != 11:
+            return one
+        return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+    mins = max(0, mins)
+    if mins < 1:
+        return "только что"
+    if mins < 60:
+        return f"{mins} мин назад"
+    if mins < 1440:
+        return f"{mins // 60} ч назад"
+    d = mins // 1440
+    return f"{d} {plural(d, 'день', 'дня', 'дней')} назад"
+
+
 def year_of(minute: int) -> int:
     return dt.datetime.fromtimestamp(minute * 60, dt.timezone.utc).year
 
@@ -347,6 +364,54 @@ class Panic:
                 return x, v
         return None, math.nan
 
+    @classmethod
+    def _move(cls, s: Series, t: int, m: int) -> float | None:
+        """Ход ряда за m минут к последнему числу на минуте t (доля, −0.05 = −5 %); нет чисел — None."""
+        tz, z = cls._at(s, t)
+        if tz is None:
+            return None
+        _, a = cls._at(s, tz - m)
+        return z / a - 1 if a > 0 else None
+
+    def market_data(self, t: int) -> dict:
+        """«Рынок сейчас» числами для полосы снимка (Олег 01.12): те же расчёты, что экран market_now, без сети."""
+        last = self.btc.last
+        if last is None or t - last > 5:
+            state, word, note = "blind", "не вижу", self.status
+        elif self.episodes.get(1):
+            state, word, note = "down", "валится", "идёт ход вниз — тревога"
+        elif self.episodes.get(-1):
+            state, word, note = "up", "летит вверх", "идёт ход вверх — тревога"
+        else:
+            state, word, note = "calm", "спокойно", "тревог нет"
+
+        def pc(s, m):
+            r = self._move(s, t, m)
+            return None if r is None else round(r * 100, 2)
+        _, p = self._at(self.btc, t)
+        return {"state": state, "word": word, "note": note, "ts_ms": int(self.now() * 1000),
+                "btc": {"px": round(p, 2) if p > 0 else None, "h1": pc(self.btc, 60), "d1": pc(self.btc, 1440)},
+                "mkt": {"h1": pc(self.idx, 60), "d1": pc(self.idx, 1440)},
+                "stk": None,
+                "thr": {"btc": 5, "mdn": 7.5, "mup": 6.5},
+                "extra": {"oil": None, "gas": None, "last": self.last_alert_words(t),
+                          "scan": S.msk(self.processed) if self.processed else None}}
+
+    def last_alert_words(self, t: int) -> str:
+        rows = self.journal.last(1)
+        if not rows:
+            return "пока не было"
+        r = rows[0]
+        what = "⚡ рывок" if r["kind"] == "speed" else ("📉 вниз" if r["side"] > 0 else "📈 вверх")
+        who = "биткоин" if r["line"] == "BTC" else "рынок"
+        return f"{what}, {who} {S.pct(r['price'] / r['ref'] - 1)} · {ago(t - r['t'])}"
+
+    def write_market(self, t: int) -> None:
+        """Атомарно (tmp → replace) market_now.json в папке состояния — его читает снимок dash-snapshot."""
+        tmp = self.folder / "market_now.tmp"
+        tmp.write_text(json.dumps(self.market_data(t), ensure_ascii=False))
+        tmp.replace(self.folder / "market_now.json")
+
     def market_now(self, t: int) -> str:
         b, ix = self.btc, self.idx
         last = b.last
@@ -360,11 +425,8 @@ class Panic:
             head = "Крипта: 🟢 спокойно"
 
         def mv(s, m):
-            tz, z = self._at(s, t)
-            if tz is None:
-                return "нет данных"
-            _, a = self._at(s, tz - m)
-            return S.pct(z / a - 1) if a > 0 else "нет данных"
+            r = self._move(s, t, m)
+            return "нет данных" if r is None else S.pct(r)
         _, p = self._at(b, t)
         lines = [f"📊 Рынок сейчас · {S.msk(t)} по Москве", "", head,
                  f"Биткоин: {price(p) if p > 0 else 'нет данных'} · за час {mv(b, 60)}, за сутки {mv(b, 1440)}",

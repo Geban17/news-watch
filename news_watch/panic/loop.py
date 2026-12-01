@@ -50,7 +50,18 @@ class Fence:
 
 
 async def round_once(eng, feed, bot, fence: Fence, quiet, recon=None) -> None:
-    """Один оборот: сбор (кроме тихих минут) → расчёт каждой новой закрытой минуты → действия. Любая ошибка — в забор."""
+    """Один оборот: сбор (кроме тихих минут) → расчёт → действия (ошибка — в забор); затем — файл «рынок сейчас» для
+    снимка, и в тихую минуту тоже. Сбой записи файла — только строка в журнал: Олегу не пишем, расчёт не трогаем."""
+    try:
+        await _round(eng, feed, bot, fence, quiet, recon)
+    finally:
+        try:
+            eng.write_market(int(eng.now() // 60))
+        except Exception as e:                    # noqa: BLE001
+            log.warning("паника, market_now.json: %s", e)
+
+
+async def _round(eng, feed, bot, fence: Fence, quiet, recon=None) -> None:
     try:
         now_min = int(eng.now() // 60)
         if quiet(now_min % 60):

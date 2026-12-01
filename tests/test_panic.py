@@ -376,6 +376,100 @@ def test_market_screen_has_no_book_block(tmp_path):
     assert "У нас открыто" not in txt and "Не вижу: служба отделена от боя" not in txt
 
 
+# ---------------- market_now.json для полосы «Рынок сейчас» в снимке (Олег 01.12 22:00): числа = экран, атомарно, раз в минуту
+def test_market_data_numbers_equal_screen_math_and_calm(tmp_path):
+    eng = _market_engine(tmp_path)
+    last = T0 + 2 * DAY - 1
+    d = eng.market_data(last + 1)                       # тихая минута — берётся последняя собранная
+    px = 100.0 + (2 * DAY - 1) * 0.001
+    assert d["state"] == "calm" and d["word"] == "спокойно" and d["note"] == "тревог нет"
+    assert d["btc"]["px"] == round(px, 2)
+    assert d["btc"]["h1"] == round((px / (100.0 + (2 * DAY - 61) * 0.001) - 1) * 100, 2)
+    assert d["btc"]["d1"] == round((px / (100.0 + (DAY - 1) * 0.001) - 1) * 100, 2)
+    ix = 1.0 + (2 * DAY - 1) * 0.00001
+    assert d["mkt"]["h1"] == round((ix / (1.0 + (2 * DAY - 61) * 0.00001) - 1) * 100, 2)
+    assert d["mkt"]["d1"] == round((ix / (1.0 + (DAY - 1) * 0.00001) - 1) * 100, 2)
+    assert d["stk"] is None and d["extra"]["oil"] is None and d["extra"]["gas"] is None
+    assert d["thr"] == {"btc": 5, "mdn": 7.5, "mup": 6.5}
+    assert d["extra"]["last"] == "пока не было" and d["extra"]["scan"] is None
+    assert d["ts_ms"] == 0                              # часы движка (now=0), не системные
+    eng.processed = last
+    assert eng.market_data(last)["extra"]["scan"] == S.msk(last)
+
+
+def test_market_data_state_follows_live_episodes_and_stale_is_blind(tmp_path):
+    eng = _market_engine(tmp_path)
+    last = T0 + 2 * DAY - 1
+    eng.episodes[1] = {"t": last}
+    assert (eng.market_data(last)["state"], eng.market_data(last)["word"]) == ("down", "валится")
+    del eng.episodes[1]
+    eng.episodes[-1] = {"t": last}
+    assert (eng.market_data(last)["state"], eng.market_data(last)["word"]) == ("up", "летит вверх")
+    assert eng.market_data(last + 5)["state"] == "up"
+    d = eng.market_data(last + 6)                       # старше 5 мин — «не вижу», а не выдуманное «спокойно»
+    assert d["state"] == "blind" and d["word"] == "не вижу" and d["btc"]["px"] is None and d["btc"]["h1"] is None
+
+
+def test_market_data_last_alert_in_words(tmp_path):
+    from news_watch.panic.engine import ago
+    eng = _market_engine(tmp_path)
+    t = T0 + 2 * DAY - 1
+    eng.journal.add(kind="main", key="BTC+1", t=t - 3 * DAY - 5, line="BTC", side=1, w=60, h=1440, ref=100.0, price=94.8,
+                    said="none", itog="-", sent="sent")
+    eng.journal.add(kind="speed", key="speed0", t=t - 4 * DAY, line="IDX", side=1, w=1, h=60, ref=1.0, price=0.98,
+                    said="none", itog="-", sent="sent")
+    last = eng.market_data(t)["extra"]["last"]
+    assert last.startswith("📉 вниз, биткоин ") and last.endswith(" · 3 дня назад") and "5.2" in last.replace(",", ".")
+    assert [ago(x) for x in (0, 45, 300, DAY, 2 * DAY, 4 * DAY, 5 * DAY, 11 * DAY, 12 * DAY, 21 * DAY, 24 * DAY)] == [
+        "только что", "45 мин назад", "5 ч назад", "1 день назад", "2 дня назад", "4 дня назад", "5 дней назад",
+        "11 дней назад", "12 дней назад", "21 день назад", "24 дня назад"]
+
+
+def test_market_data_hour_ago_counts_from_last_collected_minute(tmp_path):
+    eng = Panic(tmp_path, now=lambda: 0)
+    last = T0 + 2 * DAY - 1
+    for m in range(T0, last + 1):
+        eng.btc.put(m, 50.0 if m == last - 60 else 100.0)
+        eng.idx.put(m, 1.0)
+    assert eng.market_data(last + 3)["btc"]["h1"] == 100.0     # час — от последней собранной минуты, не от «сейчас»
+
+
+def test_write_market_is_atomic_json(tmp_path):
+    eng = _market_engine(tmp_path)
+    eng.write_market(T0 + 2 * DAY - 1)
+    d = json.loads((tmp_path / "market_now.json").read_text())
+    assert d["state"] == "calm" and not (tmp_path / "market_now.tmp").exists()
+
+
+def test_round_writes_market_file_every_minute_quiet_and_broken_too(tmp_path):
+    from news_watch.panic.loop import Fence, round_once
+
+    class Bot:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, text, markup=None):
+            self.sent.append(text)
+            return 1
+
+    class Broken:
+        async def tick(self, eng):
+            raise RuntimeError("бах")
+
+    p = engine(tmp_path)
+    f = tmp_path / "market_now.json"
+    asyncio.run(round_once(p, Broken(), Bot(), Fence(Bot()), lambda m: True))            # тихая минута — файл есть
+    assert json.loads(f.read_text())["ts_ms"] == int(p.now() * 1000)
+    f.unlink()
+    asyncio.run(round_once(p, Broken(), Bot(), Fence(Bot()), lambda m: False))           # расчёт упал — файл всё равно
+    assert f.exists()
+
+    bot = Bot()
+    p.write_market = lambda t: (_ for _ in ()).throw(OSError("диск"))
+    asyncio.run(round_once(p, Broken(), bot, Fence(bot), lambda m: True))                 # сбой записи: не падаем, Олегу ни строки
+    assert bot.sent == []
+
+
 # ---------------- дочитка после паузы сбора (Олег 30.11): обвал внутри паузы → тревога сразу после неё, «случилось в ЧЧ:ММ»
 def test_crash_inside_pause_comes_after_pause_with_happened_at(tmp_path):
     from news_watch.panic.feed import Feed
