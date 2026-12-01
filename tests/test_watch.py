@@ -263,6 +263,39 @@ def test_sec_feed_and_page_down_goes_to_log_once_not_to_oleg(tmp_path, caplog):
 
 
 # ---- «NewsPanic без шума» (Олег 01.12): Олегу — только «ослеп» > 30 мин и «снова читаются», по одному разу -------------------
+def _all_rounds(w, t0, minutes):
+    """Настоящие обходы `sources_round` раз в минуту: каждый источник обходится каждый раз, часы двигаются."""
+    import asyncio
+    from news_watch import config as C
+    for m in minutes:
+        w.now = lambda m=m: t0 + m * 60
+        for s in C.SOURCES:
+            w.next_due[s[0]] = 0
+        asyncio.run(w.sources_round())
+
+
+def test_watch_round_brings_blind_to_oleg_once_and_back_once(tmp_path):
+    """Контролёр 20:30 (N12): «ослеп» — единственное, что теперь идёт Олегу; доказать через настоящий обход с поддельной сетью."""
+    w, st = _watch(tmp_path, {})                                      # сеть: всё 404, запасная страница SEC — тоже
+    _all_rounds(w, 1_000_000.0, range(0, 30))
+    assert w.bot.sent == []                                           # 29 мин молчания — Олегу ничего
+    _all_rounds(w, 1_000_000.0, range(30, 40))
+    assert w.bot.sent == ["🛠 ослеп: ни один источник не читается 31 мин"]
+    page = (Path(__file__).parent / "fixtures" / "sec_press_page.html").read_bytes()
+    w.net.answers["https://www.sec.gov/newsroom/press-releases"] = (page, "")   # SEC ожил (запасная страница)
+    _all_rounds(w, 1_000_000.0, range(40, 45))
+    assert w.bot.sent == ["🛠 ослеп: ни один источник не читается 31 мин", "🛠 источники снова читаются"]
+    assert State(tmp_path).blind["said"] is False
+
+
+def test_sec_page_reading_is_not_silence(tmp_path):
+    """Контролёр 20:30 (N9): удачный запасной адрес — источник читается; остальные лежат 40 мин — это не «ослеп»."""
+    page = (Path(__file__).parent / "fixtures" / "sec_press_page.html").read_bytes()
+    w, st = _watch(tmp_path, {"https://www.sec.gov/newsroom/press-releases": (page, "")})
+    _all_rounds(w, 1_000_000.0, range(0, 40))
+    assert not [t for t in w.bot.sent if "ослеп" in t]
+
+
 def test_one_source_flaps_five_times_zero_messages(tmp_path):
     from news_watch import config as C
     from news_watch.main import Health

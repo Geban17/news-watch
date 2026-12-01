@@ -362,5 +362,12 @@
   "new": "if self.blind[\"said\"]:",
   "expect": 1,
   "why": "«источники снова читаются» без настоящего ответа (после перезапуска — источник не обходили)"
+ },
+ {
+  "file": "news_watch/main.py",
+  "old": "        note = self.health.tick([s[0] for s in C.SOURCES], now)\n        if note:\n            await self.do([Action(\"send\", note)])",
+  "new": "        note = self.health.tick([s[0] for s in C.SOURCES], now)\n        if note:\n            pass",
+  "expect": 1,
+  "why": "«ослеп» не доходит до Олега из настоящего обхода (Контролёр 20:30, N12)"
  }
 ]
