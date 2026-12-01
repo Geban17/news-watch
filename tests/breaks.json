@@ -199,7 +199,7 @@
   "file": "news_watch/main.py",
   "old": "            elif name in C.FALLBACKS and (fb := await self.fallback(src)):",
   "new": "            elif False and (fb := await self.fallback(src)):",
-  "expect": 1,
+  "expect": 3,
   "why": "запасной адрес не читается: лента SEC 404 — пресс-релизы SEC не видны вовсе"
  },
  {
@@ -213,7 +213,7 @@
   "file": "news_watch/sources.py",
   "old": "        a = _SEC_A.search(row)\n        if not a:\n            continue",
   "new": "        a = _SEC_A.search(row)\n        if a:\n            continue",
-  "expect": 1,
+  "expect": 3,
   "why": "страница пресс-релизов SEC разбирается пусто — запасной путь мёртв"
  },
  {
@@ -339,14 +339,14 @@
   "file": "news_watch/main.py",
   "old": "now - self.blind_since > C.BLIND_AFTER_S",
   "new": "now - self.blind_since > 0",
-  "expect": 1,
+  "expect": 2,
   "why": "«ослеп» без 30 минут — первый же обход, где все молчат (Олег 01.12)"
  },
  {
   "file": "news_watch/main.py",
   "old": "                log.warning(\"источник: %s\", note)",
   "new": "                await self.do([Action(\"send\", note)])",
-  "expect": 1,
+  "expect": 2,
   "why": "падение / возврат одного источника снова уходит Олегу (шум «DOJ перестал читаться», Олег 01.12)"
  },
  {
