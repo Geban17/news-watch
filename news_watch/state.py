@@ -39,7 +39,8 @@ class State:
         self.events: dict[str, dict] = s.get("events", {})
         self.coin_last: dict[str, dict] = s.get("coins", {})
         self.primed: dict[str, float] = s.get("primed", {})
-        self.broken: set[str] = set(s.get("broken", []))                 # «перестал читаться» уже сказано
+        self.broken: set[str] = set(s.get("broken", []))                 # «перестал читаться» уже сказано (журнал)
+        self.blind: dict = {"said": bool(s.get("blind", False))}         # «ослеп» уже сказано Олегу (01.12)
 
     def save_coins(self) -> None:
         _save(self.folder / "coins.json", self.coins)
@@ -50,4 +51,5 @@ class State:
         self.events = {k: e for k, e in self.events.items() if e["ts"] >= cut}
         self.coin_last = {k: e for k, e in self.coin_last.items() if e["ts"] >= cut}
         _save(self.folder / "sent.json", {"items": self.items, "events": self.events, "coins": self.coin_last,
-                                          "primed": self.primed, "broken": sorted(self.broken)})
+                                          "primed": self.primed, "broken": sorted(self.broken),
+                                          "blind": self.blind["said"]})

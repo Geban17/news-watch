@@ -19,17 +19,42 @@ log = logging.getLogger("news_watch")
 
 
 class Health:
-    """«Источник перестал читаться» — одна строка при поломке и одна при починке (правило 21: не смог ≠ пусто).
-    Сломан — после BROKEN_AFTER плохих обходов подряд; починен — после стольких же хороших (мигание не шлёт пачку);
-    список сломанных живёт в состоянии — перезапуск службы не повторяет «перестал читаться»."""
+    """Здоровье источников (правило 21: не смог ≠ пусто).
+    Один источник: «перестал читаться» — после BROKEN_AFTER плохих обходов подряд, «снова читается» — после стольких же хороших
+    (мигание не даёт пачки); `result` возвращает строку, и с 01.12 она идёт ТОЛЬКО В ЖУРНАЛ (Олег: «DOJ перестал / снова читается»
+    — шум). Олегу — только `tick`: «ослеп: ни один источник не читается N мин» (все молчат дольше BLIND_AFTER_S подряд) и
+    «источники снова читаются» — по одному разу. «Уже сказано» (сломанные, ослеп) живёт в состоянии — перезапуск не повторяет."""
 
-    def __init__(self, broken: set | None = None, save=lambda: None):
+    def __init__(self, broken: set | None = None, save=lambda: None, blind: dict | None = None):
         self.bad: dict[str, int] = {}
         self.good: dict[str, int] = {}
         self.reported: set[str] = broken if broken is not None else set()
         self.save = save
+        self.last_ok: dict[str, bool] = {}                          # последний обход каждого источника
+        self.blind = blind if blind is not None else {"said": False}  # «ослеп» уже сказано (из состояния)
+        self.blind_since: float | None = None                       # с какого обхода молчат все
+
+    def tick(self, names: list[str], now: float) -> str | None:
+        """После обхода: все источники молчат > BLIND_AFTER_S подряд → «ослеп» (один раз); «ослеп» был сказан и хоть один
+        снова читается → «источники снова читаются» (один раз). Источник ещё не обходили — не «молчит» (не знаю ≠ молчит)."""
+        all_bad = bool(names) and all(self.last_ok.get(n) is False for n in names)
+        if all_bad:
+            if self.blind_since is None:
+                self.blind_since = now
+            if not self.blind["said"] and now - self.blind_since > C.BLIND_AFTER_S:
+                self.blind["said"] = True
+                self.save()
+                return f"🛠 ослеп: ни один источник не читается {int((now - self.blind_since) // 60)} мин"
+            return None
+        self.blind_since = None
+        if self.blind["said"] and any(self.last_ok.get(n) for n in names):
+            self.blind["said"] = False
+            self.save()
+            return "🛠 источники снова читаются"
+        return None
 
     def result(self, name: str, ok: bool, why: str = "", via: str = "") -> str | None:
+        self.last_ok[name] = ok
         if ok:
             self.bad.pop(name, None)
             if name not in self.reported:
@@ -54,7 +79,7 @@ class Watch:
     def __init__(self, net: Net, bot: Bot, state: State, now=time.time):
         self.net, self.bot, self.st, self.now = net, bot, state, now
         self.dec = Decider(state, now)
-        self.health = Health(state.broken, state.save_sent)
+        self.health = Health(state.broken, state.save_sent, state.blind)
         self.next_due: dict[str, float] = {}
         self.edges: dict[str, dict] = {}
         self.edges_ts: dict[str, float] = {}
@@ -127,8 +152,11 @@ class Watch:
                 await self.do(self.dec.on_items(fb[0][0], fb[1]))
             else:
                 note = self.health.result(name, False, err)
-            if note:
-                await self.do([Action("send", note)])
+            if note:                                                # один источник — только журнал (Олег 01.12)
+                log.warning("источник: %s", note)
+        note = self.health.tick([s[0] for s in C.SOURCES], now)
+        if note:
+            await self.do([Action("send", note)])
 
     async def fallback(self, src: tuple):
         """Запасной адрес: (источник «… · страница», пункты) или None. Своё имя — первый обход без отправки (архив)."""

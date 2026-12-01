@@ -334,5 +334,33 @@
   "new": "            return txt\n        return txt",
   "expect": 1,
   "why": "переводчик сказал «нет» — пустая строка вместо английского"
+ },
+ {
+  "file": "news_watch/main.py",
+  "old": "now - self.blind_since > C.BLIND_AFTER_S",
+  "new": "now - self.blind_since > 0",
+  "expect": 1,
+  "why": "«ослеп» без 30 минут — первый же обход, где все молчат (Олег 01.12)"
+ },
+ {
+  "file": "news_watch/main.py",
+  "old": "                log.warning(\"источник: %s\", note)",
+  "new": "                await self.do([Action(\"send\", note)])",
+  "expect": 1,
+  "why": "падение / возврат одного источника снова уходит Олегу (шум «DOJ перестал читаться», Олег 01.12)"
+ },
+ {
+  "file": "news_watch/main.py",
+  "old": "                self.blind[\"said\"] = True\n                self.save()",
+  "new": "                self.blind[\"said\"] = True",
+  "expect": 1,
+  "why": "«ослеп» не сохраняется — перезапуск службы повторит его"
+ },
+ {
+  "file": "news_watch/main.py",
+  "old": "if self.blind[\"said\"] and any(self.last_ok.get(n) for n in names):",
+  "new": "if self.blind[\"said\"]:",
+  "expect": 1,
+  "why": "«источники снова читаются» без настоящего ответа (после перезапуска — источник не обходили)"
  }
 ]

@@ -248,13 +248,75 @@ def test_sec_feed_404_reads_page_first_round_quietly(tmp_path):
     assert w.health.reported == set()                                 # источник читается (со страницы) — не «сломан»
 
 
-def test_sec_feed_and_page_down_is_reported_once(tmp_path):
+def test_sec_feed_and_page_down_goes_to_log_once_not_to_oleg(tmp_path, caplog):
+    """Олег 01.12: падение одного источника — только журнал (одна строка), Олегу — ничего."""
     import asyncio
+    import logging
     w, st = _watch(tmp_path, {})
-    for _ in range(3):
-        w.next_due["SEC"] = 0
-        asyncio.run(w.sources_round())
-    assert [t for t in w.bot.sent if "SEC" in t] == ["🛠 SEC перестал читаться (ответ 404) — остальные источники работают"]
+    with caplog.at_level(logging.WARNING, logger="news_watch"):
+        for _ in range(3):
+            w.next_due["SEC"] = 0
+            asyncio.run(w.sources_round())
+    assert w.bot.sent == []
+    assert [r.getMessage() for r in caplog.records if "перестал" in r.getMessage()] == [
+        "источник: 🛠 SEC перестал читаться (ответ 404) — остальные источники работают"]
+
+
+# ---- «NewsPanic без шума» (Олег 01.12): Олегу — только «ослеп» > 30 мин и «снова читаются», по одному разу -------------------
+def test_one_source_flaps_five_times_zero_messages(tmp_path):
+    from news_watch import config as C
+    from news_watch.main import Health
+    h, names = Health(), [s[0] for s in C.SOURCES]
+    assert "DOJ" in names
+    sent = []
+    for k in range(5):                                         # DOJ 5 раз падает и встаёт (по 2 обхода — до «перестал» в журнале)
+        for ok in (False, False, True, True):
+            notes = [h.result("DOJ", ok, "пусто при живом ответе")] + [h.result(n, True) for n in names if n != "DOJ"]
+            sent.append(h.tick(names, 1000.0 + k * 600))
+    assert [x for x in sent if x] == []                       # Олегу — ничего (строки DOJ уходят только в журнал)
+    assert h.reported == set()
+
+
+def test_all_silent_31_min_one_message_then_back_one_message(tmp_path):
+    from news_watch import config as C
+    from news_watch.main import Health
+    st = State(tmp_path)
+    h, names = Health(st.broken, st.save_sent, st.blind), [s[0] for s in C.SOURCES]
+    out = []
+    for m in range(0, 40):                                     # все молчат, обход раз в минуту, 40 мин
+        for n in names:
+            h.result(n, False, "ответ 503")
+        out.append(h.tick(names, 10_000.0 + m * 60))
+    said = [x for x in out if x]
+    assert said == ["🛠 ослеп: ни один источник не читается 31 мин"]   # ровно один раз, после 30 мин (> 30)
+    assert out.index(said[0]) == 31
+    assert State(tmp_path).blind["said"] is True              # перезапуск службы не повторит «ослеп»
+    h.result(names[0], True)
+    assert h.tick(names, 20_000.0) == "🛠 источники снова читаются"
+    assert h.tick(names, 20_060.0) is None
+    for n in names:                                           # снова все молчат 10 мин — не «ослеп» (меньше 30)
+        h.result(n, False, "x")
+    assert h.tick(names, 20_120.0) is None and h.tick(names, 20_720.0) is None
+    assert State(tmp_path).blind["said"] is False
+
+
+def test_blind_said_survives_restart_and_unknown_source_is_not_silent(tmp_path):
+    from news_watch import config as C
+    from news_watch.main import Health
+    st = State(tmp_path)
+    st.blind["said"] = True
+    st.save_sent()
+    names = [s[0] for s in C.SOURCES]
+    st2 = State(tmp_path)                                      # перезапуск во время слепоты
+    h = Health(st2.broken, st2.save_sent, st2.blind)
+    for n in names[:-1]:
+        h.result(n, False, "x")
+    assert h.tick(names, 0.0) is None                          # один источник ещё не обходили — не «все молчат»
+    for n in names:
+        h.result(n, False, "x")
+    assert h.tick(names, 0.0) is None and h.tick(names, 4000.0) is None   # «ослеп» уже сказан — не повторяем
+    h.result(names[1], True)
+    assert h.tick(names, 4060.0) == "🛠 источники снова читаются"
 
 
 def test_same_release_from_feed_after_page_is_not_resent():
